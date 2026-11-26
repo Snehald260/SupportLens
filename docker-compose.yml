@@ -1,4 +1,16 @@
 services:
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-sk-placeholder-set-a-real-key}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/supportlens
+      SPRING_DATASOURCE_USERNAME: supportlens
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-supportlens}
+    depends_on:
+      postgres:
+        condition: service_healthy
   # Postgres with the pgvector extension pre-installed.
   # This single container is the only infrastructure SupportLens needs.
   postgres:
@@ -7,9 +19,9 @@ services:
     environment:
       POSTGRES_DB: supportlens
       POSTGRES_USER: supportlens
-      POSTGRES_PASSWORD: supportlens
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-supportlens}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

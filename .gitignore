@@ -1,9 +1,22 @@
 # Build output
 target/
+.tools/
+__pycache__/
+eval/results*.json
 *.class
 
 # Environment / secrets — never commit real keys
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+/secrets/
+/.aws/
 
 # IDE
 .idea/
