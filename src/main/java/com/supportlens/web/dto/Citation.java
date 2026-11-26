@@ -7,5 +7,5 @@ package com.supportlens.web.dto;
  * @param snippet the retrieved text passage
  * @param score   similarity score from the vector search (higher = more relevant)
  */
-public record Citation(String source, String snippet, double score) {
+public record Citation(String id, String documentId, String source, int chunkIndex, String snippet, double score) {
 }

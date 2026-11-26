@@ -12,7 +12,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Ask a question and get a source-cited answer from the knowledge base.
- * (Behaviour is filled in during Phase 3 & 4.)
  */
 @RestController
 @RequestMapping("/api/chat")

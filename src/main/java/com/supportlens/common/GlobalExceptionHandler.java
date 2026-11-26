@@ -14,13 +14,30 @@ import java.util.List;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-    /** Phase-stubbed features throw this until they are implemented. */
-    @ExceptionHandler(UnsupportedOperationException.class)
-    public ProblemDetail handleNotImplemented(UnsupportedOperationException ex) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_IMPLEMENTED, ex.getMessage());
-        problem.setTitle("Not implemented yet");
-        return problem;
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ProblemDetail handleStatus(org.springframework.web.server.ResponseStatusException ex) {
+        return ProblemDetail.forStatusAndDetail(ex.getStatusCode(), ex.getReason() == null ? "Request failed" : ex.getReason());
+    }
+
+    @ExceptionHandler({org.springframework.http.converter.HttpMessageNotReadableException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
+    public ProblemDetail handleMalformed(Exception ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Malformed request body or parameter.");
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ProblemDetail handleTooLarge(Exception ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.PAYLOAD_TOO_LARGE, "Upload exceeds the 25 MB limit.");
+    }
+
+    @ExceptionHandler({org.springframework.ai.retry.NonTransientAiException.class,
+            org.springframework.ai.retry.TransientAiException.class,
+            org.springframework.web.client.RestClientException.class})
+    public ProblemDetail handleProvider(Exception ex) {
+        log.warn("AI provider request failed ({})", ex.getClass().getSimpleName());
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, "AI provider unavailable. Check configuration and try again.");
     }
 
     /** Bean-validation failures (e.g. a blank question). */
@@ -46,8 +63,12 @@ public class GlobalExceptionHandler {
     /** Anything else we did not anticipate. */
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleGeneric(Exception ex) {
+        if (ex instanceof org.springframework.web.ErrorResponse error) {
+            return ProblemDetail.forStatusAndDetail(error.getStatusCode(), "The HTTP request could not be processed.");
+        }
+        log.error("Unexpected request failure", ex);
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                HttpStatus.INTERNAL_SERVER_ERROR, ex.getMessage());
+                HttpStatus.INTERNAL_SERVER_ERROR, "The request could not be completed. Check the server logs.");
         problem.setTitle("Unexpected error");
         return problem;
     }

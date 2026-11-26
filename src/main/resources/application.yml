@@ -5,7 +5,7 @@ spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/supportlens
     username: supportlens
-    password: supportlens
+    password: ${POSTGRES_PASSWORD:supportlens}
 
   jpa:
     hibernate:
@@ -24,12 +24,13 @@ spring:
   ai:
     openai:
       # Real calls (embeddings/chat) need a real key. A placeholder lets the app
-      # boot in Phase 0 without one; override via the OPENAI_API_KEY env var.
+      # boot without one; override via the OPENAI_API_KEY env var.
       api-key: ${OPENAI_API_KEY:sk-placeholder-set-a-real-key}
       chat:
         options:
           model: gpt-4o-mini
           temperature: 0.2
+          max-tokens: 1200
       embedding:
         options:
           model: text-embedding-3-small # 1536 dimensions
@@ -50,7 +51,7 @@ supportlens:
       Answer the user's question using ONLY the provided context passages.
       If the context does not contain the answer, say you don't have enough
       information from the documentation and suggest contacting a human agent.
-      Always cite the source file names you used.
+      Cite the supporting passage IDs in your answer.
 
 management:
   endpoints:
@@ -59,7 +60,7 @@ management:
         include: health,info
   endpoint:
     health:
-      show-details: always
+      show-details: never
 
 springdoc:
   swagger-ui:

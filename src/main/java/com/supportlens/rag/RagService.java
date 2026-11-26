@@ -7,8 +7,7 @@ import com.supportlens.web.dto.ChatResponse;
  * relevant document passages, then ask the LLM to answer using only those
  * passages and cite them.
  *
- * <p>Implemented across Phase 3 (retrieve + prompt + generate) and Phase 4
- * (similarity-threshold guardrail + graceful "not enough information" fallback).</p>
+ * <p>Abstains when retrieval or model output cannot support a cited answer.</p>
  */
 public interface RagService {
 
