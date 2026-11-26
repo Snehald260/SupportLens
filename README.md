@@ -1,293 +1,236 @@
-# SupportLens — AI-Powered Support Knowledge Assistant
+# SupportLens
 
-> Ask a question in plain English; get an answer grounded in **your** documentation, with citations back to the source passages.
+**A support knowledge assistant that answers from your documentation and shows its evidence.**
 
-SupportLens is a **Retrieval-Augmented Generation (RAG)** service. You upload technical
-docs (troubleshooting guides, FAQs, runbooks); it chunks and embeds them into a
-**pgvector** store. When a user asks a question, it retrieves the most relevant passages
-and hands them to an **LLM** to compose a **source-cited** answer. If the docs don't
-cover the question, it says so instead of guessing.
+Upload a runbook, ask a question, and inspect the passages behind the answer. SupportLens combines semantic retrieval with an LLM using Retrieval-Augmented Generation (RAG). It includes a Java/Spring Boot API, Angular UI, PostgreSQL/pgvector storage, citation validation, and an evaluation runner.
 
-**Example**
+For example, upload `sample-docs/order-troubleshooting.md` and ask: **"An order is stuck in Processing. What should I check?"** The expected evidence describes payment authorization, the fulfillment queue, and re-publishing the order event. Open the returned citations to verify the generated answer.
 
-> **Q:** "An order is stuck in Processing — what should I check?"
-> **A:** "Confirm the payment shows _Authorized_, check the fulfillment queue for the
-> order id, and re-publish the order event from the Admin console… _(source: order-troubleshooting.md)_"
+## What is implemented
 
----
+- Parse TXT, Markdown, PDF, and DOCX uploads using Apache Tika, then split text into token-based chunks.
+- Persist document metadata and ordered chunks; embed/index each chunk using Spring AI and pgvector.
+- Retrieve with configurable top-K and a cosine-similarity threshold, then generate an answer from the retrieved evidence.
+- Reject invalid model JSON, unknown citation IDs, and unsupported answers; skip chat generation when retrieval is empty.
+- Inspect source passages, list documents, and delete documents together with their vectors.
+- Use a responsive Angular UI with upload progress states, answer/error feedback, and expandable citations.
+- Evaluate source-level retrieval hits, citation hits, keyword checks, abstention, latency, and reported chat token usage.
+- Build the full stack with Docker Compose; run unit tests and a Testcontainers integration suite through CI.
 
-## Why this project (the 30-second pitch)
-
-- **One clear idea:** _documents → chunks → embeddings → vector search → relevant context → LLM answer with citations._
-- **Real AI keywords, honestly earned:** Generative AI, LLMs, RAG, embeddings, vector/semantic search, prompt engineering, evaluation.
-- **An engineering story, not just a chatbot:** you can talk about ingestion, retrieval quality, grounding/guardrails, latency, and token cost.
-- **Right-sized:** no model training, no autonomous agents, no distributed complexity — small enough to understand end to end.
-
----
+The original phases 0-7 have implementations. A demo recording and live-provider evaluation report remain portfolio steps; they are not replaced with invented screenshots or metrics. See [verification status](#verification-status) for checks actually run.
 
 ## Architecture
 
-**Ingestion pipeline** (build the knowledge base):
-
 ```mermaid
 flowchart LR
-    U[User] -->|POST /api/documents| DC[DocumentController]
-    DC --> IS[IngestionService]
-    IS -->|parse| TIKA[TikaDocumentReader]
-    TIKA -->|split into chunks| SPL[TokenTextSplitter]
-    SPL -->|embed each chunk| EMB[OpenAI EmbeddingModel]
-    EMB -->|store vectors| VS[(pgvector vector_store)]
-    IS -->|save metadata| DB[(documents table)]
+    UI[Angular UI] --> API[Spring MVC API]
+    API --> ING[Ingestion service]
+    ING --> PARSE[Tika + token splitter]
+    PARSE --> CHUNKS[Document/chunk records]
+    PARSE --> VS[Spring AI VectorStore]
+    VS --> EMB[OpenAI embeddings]
+    VS <--> DB[(PostgreSQL + pgvector)]
+    CHUNKS --> DB
+    API --> RAG[RAG service]
+    RAG -->|question + top-K + threshold| VS
+    RAG -->|question + retrieved passages| LLM[Spring AI ChatModel / OpenAI]
+    LLM --> VALIDATE[Parse JSON + validate citation IDs]
+    VALIDATE --> UI
 ```
 
-**Query pipeline** (answer a question):
+**Ingestion:** file validation → text extraction → token splitting → document/chunk persistence → embeddings and vector writes. Chunk UUIDs also identify vector rows. Metadata and vector writes share the PostgreSQL DataSource and transaction; external provider calls cannot be rolled back.
 
-```mermaid
-flowchart LR
-    U[User] -->|POST /api/chat| CC[ChatController]
-    CC --> RS[RagService]
-    RS -->|similaritySearch topK| VS[(pgvector vector_store)]
-    VS -->|relevant passages| RS
-    RS -->|system prompt + context + question| LLM[OpenAI Chat Model]
-    LLM -->|grounded answer| RS
-    RS -->|answer + citations + latency| U
+**Answering:** validate question → embed query → retrieve passages → return fallback if empty → send evidence and question to the chat model → parse its JSON → accept only retrieved citation IDs. The response separates retrieved candidates from model-selected citations and includes latency and chat usage.
+
+`grounded=true` means the model reported support and its citation IDs passed validation. It is **not proof of factual entailment**. A real retrieved passage can still be misinterpreted. Similarity scores are not confidence probabilities.
+
+Read the [architecture and interview guide](docs/ARCHITECTURE_AND_INTERVIEW_GUIDE.md) for the complete code map, data model, walkthroughs, AI concepts, tradeoffs, 52 interview questions, and demo script.
+
+## Stack
+
+| Layer | Implementation |
+| --- | --- |
+| Backend | Java 21 target, Spring Boot 3.4.5, Bean Validation, JPA, Flyway |
+| AI | Spring AI 1.0.0, OpenAI ChatModel and embeddings |
+| Defaults | `gpt-4o-mini`, `text-embedding-3-small`, 1536 dimensions |
+| Search | PostgreSQL 16 with pgvector; HNSW and cosine distance |
+| Parsing | Apache Tika through Spring AI; TokenTextSplitter defaults |
+| Frontend | Angular 20 standalone component, TypeScript, same-origin API calls |
+| Delivery | Multi-stage Dockerfile, Compose, GitHub Actions |
+| Tests | JUnit/Mockito/MockMvc; Testcontainers with local fake embedding HTTP server |
+| Evaluation | Python 3.10+ standard library; synthetic cases and source documents |
+
+Versions are pinned in `pom.xml` and `frontend/package-lock.json`. Treat dependency upgrades as tested maintenance work rather than assuming version interchangeability.
+
+## Run the complete demo
+
+Prerequisites: Docker Engine/Desktop with Compose, an OpenAI API key with access to the configured models, and Python 3.10+ for seeding/evaluation.
+
+```bash
+cp .env.example .env
+# Set OPENAI_API_KEY in .env before continuing.
+docker compose up --build -d
 ```
 
----
+PowerShell uses `Copy-Item .env.example .env` for the first command. Compose reads `.env` automatically. Provider calls incur usage charges. Keep keys out of Git.
 
-## Tech stack
+Open **http://localhost:8080**. The Docker build compiles Angular and serves it from the Spring Boot JAR, so the browser and API share an origin.
 
-| Concern            | Choice                                                          |
-| ------------------ | --------------------------------------------------------------- |
-| Language / runtime | Java 21                                                         |
-| Framework          | Spring Boot 3.4.x                                               |
-| AI orchestration   | Spring AI 1.0.x (`ChatClient`, `EmbeddingModel`, `VectorStore`) |
-| Model provider     | OpenAI (swappable to Azure OpenAI)                              |
-| Vector store       | PostgreSQL + pgvector                                           |
-| Metadata store     | PostgreSQL (JPA + Flyway)                                       |
-| Doc parsing        | Apache Tika (via `spring-ai-tika-document-reader`)              |
-| API docs           | springdoc / Swagger UI                                          |
-| Frontend (Phase 6) | Angular                                                         |
-| Infra              | Docker Compose                                                  |
-
-> **Version note:** Spring AI 2.0 exists but requires Spring Boot 4. We deliberately
-> use Spring AI **1.0.x + Boot 3.4.x** for stability and the widest set of examples.
-> The starter artifact names (`spring-ai-starter-model-openai`,
-> `spring-ai-starter-vector-store-pgvector`) are the same in both lines.
-
----
-
-## How it wires together
-
-Every request flows **Controller → Service (interface) → implementation**, with a
-`@RestControllerAdvice` turning errors into clean `ProblemDetail` responses.
-
-- `web/DocumentController` → `ingestion/IngestionService` — upload & list docs.
-- `web/ChatController` → `rag/RagService` — ask a question, get a cited answer.
-- `config/RagProperties` — binds `supportlens.rag.*` (top-K, similarity threshold, system prompt) so retrieval is tunable without recompiling.
-- `common/GlobalExceptionHandler` — consistent error bodies (Phase-stubbed features return **501 Not Implemented**).
-- Spring AI auto-configures `EmbeddingModel`, `ChatModel`/`ChatClient.Builder`, and a pgvector `VectorStore` from `application.yml`.
-
-In **Phase 0** the two feature services are wired but throw `UnsupportedOperationException`
-(surfaced as 501). Each later phase replaces a stub with a real implementation — so the
-app always compiles and runs, and progress is visible at `GET /api`.
-
----
-
-## Project structure
-
-```
-SupportLens/
-├── pom.xml                     # Spring Boot 3.4 + Spring AI 1.0 dependencies
-├── docker-compose.yml          # Postgres + pgvector (the only infra needed)
-├── .env.example                # OPENAI_API_KEY goes here (copy to .env)
-├── sample-docs/                # synthetic docs to test ingestion/chat
-│   └── order-troubleshooting.md
-└── src/
-    ├── main/
-    │   ├── java/com/supportlens/
-    │   │   ├── SupportLensApplication.java     # entry point
-    │   │   ├── config/
-    │   │   │   └── RagProperties.java           # tunable RAG settings
-    │   │   ├── web/
-    │   │   │   ├── DocumentController.java       # POST/GET /api/documents
-    │   │   │   ├── ChatController.java           # POST /api/chat
-    │   │   │   ├── MetaController.java           # GET /api (status + roadmap)
-    │   │   │   └── dto/                          # request/response records
-    │   │   ├── ingestion/
-    │   │   │   ├── IngestionService.java         # contract (Phase 1 & 2)
-    │   │   │   ├── DefaultIngestionService.java  # parse + chunk + persist (Phase 1)
-    │   │   │   ├── DocumentEntity.java           # documents table
-    │   │   │   ├── ChunkEntity.java              # chunks table
-    │   │   │   ├── DocumentRepository.java
-    │   │   │   └── ChunkRepository.java
-    │   │   ├── rag/
-    │   │   │   ├── RagService.java               # contract (Phase 3 & 4)
-    │   │   │   └── DefaultRagService.java        # stub → real impl
-    │   │   └── common/
-    │   │       └── GlobalExceptionHandler.java   # ProblemDetail errors
-    │   └── resources/
-    │       ├── application.yml                   # all configuration
-    │       └── db/migration/
-    │           ├── V1__enable_extensions.sql     # pgvector extensions
-    │           └── V2__documents_and_chunks.sql  # Phase 1 metadata tables
-    └── test/java/com/supportlens/
-        ├── SupportLensSmokeTest.java             # offline stub-contract tests
-        └── ingestion/
-            └── DefaultIngestionServiceTest.java  # Phase 1 unit test
+```bash
+python eval/seed.py
 ```
 
----
+This uploads the three sample guides and skips filenames already present. You can also upload them from the UI. Try:
 
-## Phased roadmap
+- "An order is stuck in Processing. What should I check?"
+- "How should I fix a webhook delivery returning HTTP 401?"
+- "How long is a password reset link valid?"
+- "What is the enterprise subscription price in Indian rupees?" (absent from the guides; should abstain)
 
-Each phase is a small, demoable increment. Build them in order.
+Useful links: [Swagger](http://localhost:8080/swagger-ui.html), [health](http://localhost:8080/actuator/health), [service info](http://localhost:8080/api).
 
-### Phase 0 — Foundation & infrastructure ✅ (scaffolded)
+Inspect startup with `docker compose logs -f app`. Stop with `docker compose down`; the named PostgreSQL volume retains knowledge-base data. A key is needed for ingestion and query embeddings; setting a placeholder only allows application startup.
 
-- **Goal:** the app boots, infra is up, and the API surface exists.
-- **Included:** Spring Boot skeleton, Docker Compose (Postgres+pgvector), config,
-  Flyway extensions migration, actuator health, controllers wired to stub services,
-  global exception handling, Swagger UI.
-- **Done when:** `docker compose up -d` + `mvn spring-boot:run` → `GET /actuator/health`
-  is `UP`, `GET /api` lists the roadmap, and feature endpoints return **501**.
+## Local development
 
-### Phase 1 — Document ingestion (parse + chunk) ✅
+Prerequisites: JDK 21, Maven 3.9+, Node 22, Docker for PostgreSQL.
 
-- **Goal:** turn an uploaded file into stored, ordered text chunks.
-- **Built:** `DefaultIngestionService` reads the upload with `TikaDocumentReader`,
-  splits with `TokenTextSplitter.builder()`, and persists a `documents` row + `chunks`
-  (Flyway `V2`) via `DocumentEntity`/`ChunkEntity` + repositories.
-- **Key APIs:** `TikaDocumentReader`, `TokenTextSplitter`, JPA `@Entity` + repository.
-- **Try it:** `curl -F "file=@sample-docs/order-troubleshooting.md" http://localhost:8080/api/documents`
-  returns a chunk count; `GET /api/documents` lists it. _(No API key needed yet.)_
+```bash
+docker compose up -d postgres
+```
 
-### Phase 2 — Embeddings & vector storage
+Set `OPENAI_API_KEY` in the shell that runs Maven:
 
-- **Goal:** make chunks semantically searchable.
-- **Build:** convert chunks to Spring AI `Document`s (carry `source`/`documentId`
-  metadata) and call `vectorStore.add(documents)` — Spring AI embeds them via the
-  `EmbeddingModel` and writes vectors to pgvector.
-- **Key APIs:** `EmbeddingModel`, `VectorStore.add(...)`, `Document` metadata.
-- **Done when:** after upload, rows exist in `vector_store`. _(Needs `OPENAI_API_KEY`.)_
+```powershell
+$env:OPENAI_API_KEY = "your-key"
+mvn spring-boot:run
+```
 
-### Phase 3 — Retrieval & RAG answering
+On bash/zsh use `export OPENAI_API_KEY="your-key"`. Spring Boot does **not** automatically load the Compose `.env` file. If you change the database password in `.env`, also export `POSTGRES_PASSWORD` for local Maven runs. Changing a password on an existing PostgreSQL volume requires updating that database's role password as well.
 
-- **Goal:** answer a question from the docs, with citations.
-- **Build:** in `DefaultRagService`, `vectorStore.similaritySearch(SearchRequest…topK)`,
-  assemble the system prompt + retrieved context, call the LLM via `ChatClient`, and map
-  the passages into `Citation`s.
-- **Key APIs:** `VectorStore.similaritySearch`, `SearchRequest`, `ChatClient`.
-- **Done when:** `POST /api/chat` returns a relevant answer plus citations and `latencyMs`.
+In another terminal:
 
-### Phase 4 — Guardrails & graceful fallback
+```bash
+cd frontend
+npm ci
+npm start
+```
 
-- **Goal:** don't answer what the docs can't support.
-- **Build:** apply `similarityThreshold`; if no passage qualifies, return
-  `grounded=false` with a "not enough information" message. Validate inputs.
-- **Done when:** an off-topic question returns a polite fallback, not a hallucination.
+Open **http://localhost:4200**. Angular proxies `/api` and `/actuator` to port 8080. Access Swagger directly at port 8080. A plain Maven run serves the API; the combined UI is packaged by the Docker build.
 
-### Phase 5 — Evaluation harness
+## API
 
-- **Goal:** measure quality instead of eyeballing it.
-- **Build:** a small curated Q&A set (including unanswerable questions); a runner that
-  reports retrieval hit-rate and answer correctness, and logs latency + token usage.
-- **Done when:** an `eval` run prints a metrics summary you can screenshot for the README.
+| Method | Route | Result |
+| --- | --- | --- |
+| GET | `/api` | Service information and implemented roadmap |
+| GET | `/actuator/health` | Health status |
+| POST | `/api/documents` | Multipart `file` upload; returns document ID and chunk count |
+| GET | `/api/documents` | Documents ordered by ingestion time |
+| GET | `/api/documents/{id}/chunks` | Ordered stored passages for source inspection |
+| DELETE | `/api/documents/{id}` | Deletes vectors and document/chunks; 204 on success |
+| POST | `/api/chat` | Answer, grounding state, citations, retrieval candidates, latency, usage |
 
-### Phase 6 — Angular chat UI
+```bash
+curl -F "file=@sample-docs/order-troubleshooting.md" http://localhost:8080/api/documents
+curl -H "Content-Type: application/json" -d '{"question":"How long do refunds take?","topK":4}' http://localhost:8080/api/chat
+```
 
-- **Goal:** a browsable demo.
-- **Build:** an upload screen and a chat screen that renders answers + clickable citations.
-- **Done when:** you can demo the whole flow in a browser.
+Use `curl.exe` in PowerShell to avoid older PowerShell's `curl` alias. For chat in PowerShell:
 
-### Phase 7 — Containerize & polish
+```powershell
+Invoke-RestMethod http://localhost:8080/api/chat -Method Post -ContentType 'application/json' -Body '{"question":"How long do refunds take?","topK":4}'
+```
 
-- **Goal:** one-command run and a tidy repo.
-- **Build:** a `Dockerfile` for the app, extend Compose to run it, add a
-  `@SpringBootTest` + Testcontainers smoke test, finalize docs and a demo GIF.
-- **Done when:** `docker compose up` brings up the full stack.
+Response fields:
 
----
+| Field | Meaning |
+| --- | --- |
+| `answer` | Generated text or the fixed documentation-insufficient fallback |
+| `grounded` | Supported flag plus valid citation references; see grounding limitation above |
+| `citations` | Selected evidence with `id`, `documentId`, `source`, `chunkIndex`, `snippet`, and `score` |
+| `retrievedPassages` | Accepted search candidates, including candidates not cited by the model |
+| `latencyMs` | End-to-end service duration measured using a monotonic clock |
+| `inputTokens`, `outputTokens` | Provider-reported chat usage; null if chat was skipped/unreported; excludes embedding usage |
 
-## Getting started
+Errors use ProblemDetail: invalid input 400, missing document 404, oversized upload 413, AI provider errors 502, and unexpected failures 500 with a generic client-safe message. Uploads are synchronous and return only after indexing succeeds.
 
-**Prerequisites:** JDK 21, Maven (or your IDE's Java tooling), Docker.
+## Configuration
 
-1. **Start the database**
-   ```bash
-   docker compose up -d
-   ```
-2. **Set your API key** (needed from Phase 2 onward; Phase 0–1 run without it)
-   ```powershell
-   $env:OPENAI_API_KEY = "sk-your-real-key"   # PowerShell
-   ```
-   ```bash
-   export OPENAI_API_KEY="sk-your-real-key"    # bash/zsh
-   ```
-3. **Run the app**
-   ```bash
-   mvn spring-boot:run
-   ```
-4. **Try it**
-   - Roadmap/status: <http://localhost:8080/api>
-   - Health: <http://localhost:8080/actuator/health>
-   - Swagger UI: <http://localhost:8080/swagger-ui.html>
+Use environment overrides or `src/main/resources/application.yml`.
 
-Until the relevant phase is built, `/api/documents` and `/api/chat` return **501 Not Implemented** by design.
+| Property or environment variable | Default / purpose |
+| --- | --- |
+| `OPENAI_API_KEY` | Real key needed for provider calls |
+| `POSTGRES_PASSWORD` | `supportlens` for the local demo |
+| `SPRING_DATASOURCE_URL` | Local PostgreSQL connection; Compose points it to `postgres` |
+| `spring.ai.openai.chat.options.model` | `gpt-4o-mini` |
+| `spring.ai.openai.embedding.options.model` | `text-embedding-3-small` |
+| `spring.ai.vectorstore.pgvector.dimensions` | `1536`; must match the embedding output |
+| `supportlens.rag.top-k` | `4`; request override must be 1-10 |
+| `supportlens.rag.similarity-threshold` | `0.5`; valid range 0-1 |
+| `supportlens.rag.system-prompt` | Evidence-only answering instructions |
 
----
+Questions are limited to 2000 characters. Uploads are limited to 25 MB, 500,000 extracted characters, and 200 chunks. Provider RestClient connection/read timeouts are 10/60 seconds per request. The splitter uses library defaults; no custom overlap algorithm is implemented. Changing embedding models requires re-embedding the corpus even if dimensions match.
 
-## API reference
+## Tests and evaluation
 
-| Method | Path               | Purpose                       | Available |
-| ------ | ------------------ | ----------------------------- | --------- |
-| GET    | `/api`             | Service info + phase roadmap  | Phase 0   |
-| GET    | `/actuator/health` | Liveness/readiness            | Phase 0   |
-| POST   | `/api/documents`   | Upload a document (multipart) | Phase 1   |
-| GET    | `/api/documents`   | List ingested documents       | Phase 1   |
-| POST   | `/api/chat`        | Ask a question → cited answer | Phase 3   |
+```bash
+mvn test
+mvn verify
+cd frontend
+npm ci
+npm run build
+cd ..
+python -m unittest discover -s eval -p 'test_*.py'
+```
 
----
+`mvn test` runs offline unit/API tests with no database or real key. `mvn verify` additionally packages the app and runs `SupportLensIT` against a real pgvector container with a local embedding HTTP stub. The integration tests skip when Docker is absent; a green exit with skips does not prove database behavior. CI runs on a Docker-enabled Ubuntu runner and also builds Angular and the Docker image.
 
-## Configuration (`application.yml`)
+After starting the app and seeding the corpus:
 
-| Key                                         | Default                  | Meaning                                  |
-| ------------------------------------------- | ------------------------ | ---------------------------------------- |
-| `spring.ai.openai.api-key`                  | placeholder              | API key (override via `OPENAI_API_KEY`)  |
-| `spring.ai.openai.chat.options.model`       | `gpt-4o-mini`            | Chat model                               |
-| `spring.ai.openai.embedding.options.model`  | `text-embedding-3-small` | Embedding model (1536 dims)              |
-| `spring.ai.vectorstore.pgvector.dimensions` | `1536`                   | Must match the embedding model           |
-| `supportlens.rag.top-k`                     | `4`                      | Passages retrieved per question          |
-| `supportlens.rag.similarity-threshold`      | `0.5`                    | Min relevance to use a passage (Phase 4) |
-| `supportlens.rag.system-prompt`             | see file                 | How the LLM should answer and cite       |
+```bash
+python eval/run.py --output eval/results.json
+```
 
----
+The 11-case set includes eight answerable and three unanswerable/adversarial questions. Reports contain source-level retrieval hit@K, citation hits, keyword pass rate, abstention accuracy, mean/p95 latency, chat token totals, and per-case answers. **Keyword checks are a correctness proxy, not semantic accuracy.** Report completion/error counts with quality rates. See [evaluation instructions](eval/README.md).
 
-## Data & honesty notes
+### Verification status
 
-- Use **synthetic or public** documentation only — never confidential/employer data.
-- Keep resume/README claims to what you actually build. Avoid unmeasured claims like
-  "eliminated hallucinations" or invented accuracy numbers. Phase 5 gives you _real_
-  numbers to cite.
+Local verification during implementation: 18 backend unit/API tests, Maven packaging, 2 Python evaluation-logic tests, and the Angular production build passed. The 3 real database tests were discovered and skipped because Docker is unavailable on the implementation machine. Browser visual/interaction QA could not run because the browser access host was unavailable. Live OpenAI evaluation needs a user-configured key and has no bundled performance/accuracy claims. Details are recorded in [verification notes](docs/VERIFICATION.md).
 
----
+## Repository map
 
-## Resume bullet (once built)
+```text
+src/main/java/com/supportlens/
+  web/          API controllers and request/response records
+  ingestion/    parsing, chunk persistence, vector indexing, deletion
+  rag/          retrieval, prompting, citation validation, fallback
+  config/       validated retrieval configuration and HTTP timeouts
+  common/       ProblemDetail exception handling
+src/main/resources/db/migration/  metadata schema and extensions
+src/test/                        offline and container integration tests
+frontend/                        Angular application and lockfile
+sample-docs/                     three synthetic support guides
+eval/                            seeding, evaluation cases, runner and checks
+docs/                            architecture/interview guide and verification notes
+Dockerfile                       Angular + Maven build, non-root JRE runtime
+docker-compose.yml               app and persistent pgvector database
+.github/workflows/ci.yml          backend, frontend, evaluation checks, image build
+```
 
-> **SupportLens — AI-Powered Support Knowledge Assistant** · _Java, Spring Boot, Spring AI, PostgreSQL/pgvector, Angular, Docker_
-> Built a Retrieval-Augmented Generation (RAG) service answering support questions from
-> technical docs using LLMs, embeddings, and vector similarity search; added source-cited
-> answers, a no-answer fallback, and an evaluation harness tracking retrieval relevance,
-> latency, and token usage.
+## Scope and next improvements
 
-## Interview cheat-sheet
+This is a local portfolio/demo application with a shared, unauthenticated knowledge base. Compose binds exposed ports to localhost. Use synthetic/public documents: extracted text is sent to the configured model provider. There is no OCR, conversation memory, original-file archive, tenant isolation, rate limiting, or automatic upload deduplication.
 
-- **What is it?** A RAG service that answers from your docs with citations.
-- **How does retrieval work?** Chunks are embedded into vectors; a question is embedded
-  and compared by cosine similarity in pgvector; the top-K passages become the LLM's context.
-- **Why not just ask the LLM?** Grounding in retrieved passages keeps answers accurate,
-  current, and cite-able — and lets it say "I don't know."
-- **How do you know it's good?** The Phase 5 eval set measures retrieval hit-rate and
-  answer correctness, plus latency and token cost.
-- **What would you improve next?** Re-ranking, hybrid keyword+vector search, streaming
-  responses, and per-tenant document isolation.
+The most useful next steps are evidence-led:
+
+1. Run live evaluation and manually label the answers; save configuration and real results, then record a short demo.
+2. Compare the current vector baseline with hybrid keyword/vector search and reranking, especially for error codes and exact identifiers.
+3. Add authentication, ownership checks, and tenant filters before exposing the service to multiple users.
+4. Move large-document work to background jobs with progress, idempotency, retries, and versioned indexes when the workload justifies it.
+
+## Resume wording
+
+> Built a Java/Spring AI RAG assistant over support documentation using PostgreSQL/pgvector, with an Angular UI, validated source citations, abstention guardrails, transactional ingestion, and an evaluation runner for retrieval hits, latency, and token usage.
+
+Add quantitative results only after running the evaluation and understanding its metric definitions. Prepare to explain the full upload/query paths and one measured design tradeoff using the [interview guide](docs/ARCHITECTURE_AND_INTERVIEW_GUIDE.md).

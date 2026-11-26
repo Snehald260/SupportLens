@@ -12,9 +12,7 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
  * a pgvector store, and each question retrieves the most relevant passages which
  * are handed to an LLM to produce a source-cited answer.</p>
  *
- * <p>See README.md for the phased roadmap. Phase 0 (this skeleton) boots the app,
- * wires infrastructure, and exposes the API surface; later phases fill in the
- * ingestion, retrieval, and answering logic.</p>
+ * <p>See README.md and docs/ARCHITECTURE_AND_INTERVIEW_GUIDE.md for setup and design.</p>
  */
 @SpringBootApplication
 @ConfigurationPropertiesScan
