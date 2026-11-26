@@ -10,8 +10,7 @@ import jakarta.persistence.Table;
 import java.util.UUID;
 
 /**
- * One ordered text chunk of a {@link DocumentEntity}. In Phase 2 the same chunk
- * text is also embedded and written to the pgvector store for semantic search.
+ * One ordered text chunk. Its UUID also identifies the corresponding pgvector row.
  */
 @Entity
 @Table(name = "chunks")

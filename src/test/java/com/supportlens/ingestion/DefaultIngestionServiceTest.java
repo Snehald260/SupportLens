@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.document.Document;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -27,11 +29,17 @@ class DefaultIngestionServiceTest {
 
     private final DocumentRepository documentRepository = mock(DocumentRepository.class);
     private final ChunkRepository chunkRepository = mock(ChunkRepository.class);
+    private final VectorStore vectors = mock(VectorStore.class);
     private final DefaultIngestionService service =
-            new DefaultIngestionService(documentRepository, chunkRepository);
+            new DefaultIngestionService(documentRepository, chunkRepository, vectors);
 
     @Test
     void ingestParsesChunksAndPersists() {
+        when(chunkRepository.saveAllAndFlush(any())).thenAnswer(invocation -> {
+            List<ChunkEntity> chunks = invocation.getArgument(0);
+            chunks.forEach(c -> ReflectionTestUtils.setField(c, "id", UUID.randomUUID()));
+            return chunks;
+        });
         when(documentRepository.save(any(DocumentEntity.class))).thenAnswer(invocation -> {
             DocumentEntity document = invocation.getArgument(0);
             ReflectionTestUtils.setField(document, "id", UUID.randomUUID()); // simulate JPA id generation
@@ -50,8 +58,14 @@ class DefaultIngestionServiceTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ChunkEntity>> captor = ArgumentCaptor.forClass(List.class);
-        verify(chunkRepository).saveAll(captor.capture());
+        verify(chunkRepository).saveAllAndFlush(captor.capture());
         assertEquals(response.chunkCount(), captor.getValue().size());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Document>> embedded = ArgumentCaptor.forClass(List.class);
+        verify(vectors).add(embedded.capture());
+        assertEquals(captor.getValue().get(0).getId().toString(), embedded.getValue().get(0).getId());
+        assertEquals(response.documentId(), embedded.getValue().get(0).getMetadata().get("documentId"));
+        assertEquals("notes.txt", embedded.getValue().get(0).getMetadata().get("source"));
     }
 
     @Test
@@ -60,5 +74,17 @@ class DefaultIngestionServiceTest {
                 "file", "empty.txt", "text/plain", new byte[0]);
 
         assertThrows(IllegalArgumentException.class, () -> service.ingest(empty));
+    }
+
+    @Test void rejectsUnsupportedFileBeforeParsingOrProviderCalls() {
+        MockMultipartFile file = new MockMultipartFile("file", "script.exe", "application/octet-stream", new byte[] {1});
+        assertThrows(IllegalArgumentException.class, () -> service.ingest(file));
+        org.mockito.Mockito.verifyNoInteractions(documentRepository, chunkRepository, vectors);
+    }
+
+    @Test void rejectsWhitespaceOnlyDocument() {
+        MockMultipartFile file = new MockMultipartFile("file", "empty.txt", "text/plain", "   \n\n".getBytes(StandardCharsets.UTF_8));
+        assertThrows(IllegalArgumentException.class, () -> service.ingest(file));
+        org.mockito.Mockito.verifyNoInteractions(documentRepository, chunkRepository, vectors);
     }
 }

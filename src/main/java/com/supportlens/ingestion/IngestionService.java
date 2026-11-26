@@ -9,8 +9,7 @@ import java.util.List;
 /**
  * Turns an uploaded document into searchable knowledge.
  *
- * <p>Implemented across Phase 1 (parse + chunk + persist metadata) and
- * Phase 2 (embed each chunk and store the vectors in pgvector).</p>
+ * <p>Coordinates local metadata/chunks and vector storage.</p>
  */
 public interface IngestionService {
 
@@ -19,4 +18,6 @@ public interface IngestionService {
 
     /** List documents that have been ingested. */
     List<DocumentSummary> listDocuments();
+
+    void delete(java.util.UUID documentId);
 }

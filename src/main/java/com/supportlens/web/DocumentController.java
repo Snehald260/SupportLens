@@ -10,21 +10,30 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import com.supportlens.ingestion.ChunkRepository;
+import com.supportlens.ingestion.DocumentRepository;
+import java.util.UUID;
 
 import java.util.List;
 
 /**
  * Knowledge-base management: upload documents and list what has been ingested.
- * (Behaviour is filled in during Phase 1 & 2.)
  */
 @RestController
 @RequestMapping("/api/documents")
 public class DocumentController {
 
     private final IngestionService ingestionService;
+    private final ChunkRepository chunks;
+    private final DocumentRepository documents;
 
-    public DocumentController(IngestionService ingestionService) {
+    public DocumentController(IngestionService ingestionService, ChunkRepository chunks, DocumentRepository documents) {
         this.ingestionService = ingestionService;
+        this.chunks = chunks;
+        this.documents = documents;
     }
 
     /** Upload a PDF/Markdown/text document to add it to the knowledge base. */
@@ -37,5 +46,20 @@ public class DocumentController {
     @GetMapping
     public List<DocumentSummary> list() {
         return ingestionService.listDocuments();
+    }
+
+    @GetMapping("/{id}/chunks")
+    public List<Passage> passages(@PathVariable UUID id) {
+        if (!documents.existsById(id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found");
+        return chunks.findAllByDocumentIdOrderByChunkIndex(id).stream()
+                .map(c -> new Passage(c.getId().toString(), c.getChunkIndex(), c.getContent())).toList();
+    }
+
+    public record Passage(String id, int chunkIndex, String content) {}
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable UUID id) {
+        ingestionService.delete(id);
     }
 }
